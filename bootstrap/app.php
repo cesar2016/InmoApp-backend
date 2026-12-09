@@ -18,6 +18,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Railway/proxies terminan TLS en el edge y reenvían X-Forwarded-Proto: https
+        $middleware->trustProxies(at: '*');
+
         $middleware->alias([
             'not.banned' => EnsureUserNotBanned::class,
             'agency.context' => ResolveAgencyContext::class,

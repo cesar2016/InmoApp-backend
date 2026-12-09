@@ -17,6 +17,8 @@ class Agency extends Model
         'name',
         'slug',
         'logo_path',
+        'logo_data',
+        'logo_mime',
         'primary_color',
         'city',
         'address',
@@ -26,6 +28,8 @@ class Agency extends Model
         'commission_rate',
         'suspended_at',
     ];
+
+    protected $hidden = ['logo_data', 'logo_mime'];
 
     protected $appends = ['logo_url', 'is_suspended'];
 
@@ -49,16 +53,18 @@ class Agency extends Model
 
     public function getLogoUrlAttribute(): ?string
     {
-        if (! $this->logo_path) {
+        if (! $this->logo_path && ! $this->logo_data) {
             return null;
         }
 
         // URLs externas, data-URIs o assets públicos del frontend (ej. /client_logo.png)
         if (
-            str_starts_with($this->logo_path, 'http://') ||
-            str_starts_with($this->logo_path, 'https://') ||
-            str_starts_with($this->logo_path, 'data:') ||
-            str_starts_with($this->logo_path, '/')
+            $this->logo_path && (
+                str_starts_with($this->logo_path, 'http://') ||
+                str_starts_with($this->logo_path, 'https://') ||
+                str_starts_with($this->logo_path, 'data:') ||
+                str_starts_with($this->logo_path, '/')
+            )
         ) {
             return $this->logo_path;
         }
@@ -66,12 +72,15 @@ class Agency extends Model
         $disk = config('filesystems.agency_assets_disk', 'public');
 
         // En discos remotos (Cloudflare R2 / S3), devolvemos la URL pública del bucket/CDN
-        if (in_array($disk, ['r2', 's3'], true)) {
+        if ($this->logo_path && in_array($disk, ['r2', 's3'], true)) {
             return Storage::disk($disk)->url($this->logo_path);
         }
 
-        // En disco local/public, servimos vía endpoint público para no depender de storage:link en contenedores
-        return url('/api/public/agencies/'.$this->id.'/logo');
+        // En disco local/public, servimos vía endpoint público con versión para evitar caché obsoleta
+        $version = $this->updated_at?->timestamp;
+        $baseUrl = url('/api/public/agencies/'.$this->id.'/logo');
+
+        return $version ? "{$baseUrl}?v={$version}" : $baseUrl;
     }
 
     public function toPublicArray(): array

@@ -39,19 +39,34 @@ class PublicAgencyController extends Controller
 
     public function logo(Agency $agency)
     {
-        if (! $agency->logo_path || str_starts_with($agency->logo_path, 'http') || str_starts_with($agency->logo_path, '/')) {
-            return response()->json(['message' => 'Logo no disponible en disco local'], 404);
-        }
-
         $disk = config('filesystems.agency_assets_disk', 'public');
-        if (! Storage::disk($disk)->exists($agency->logo_path)) {
-            return response()->json(['message' => 'Logo no encontrado'], 404);
+
+        if (
+            $agency->logo_path &&
+            ! str_starts_with($agency->logo_path, 'http') &&
+            ! str_starts_with($agency->logo_path, '/') &&
+            Storage::disk($disk)->exists($agency->logo_path)
+        ) {
+            if (in_array($disk, ['r2', 's3'], true)) {
+                return Storage::disk($disk)->response($agency->logo_path);
+            }
+
+            return response()->file(Storage::disk($disk)->path($agency->logo_path), [
+                'Cache-Control' => 'public, max-age=86400',
+            ]);
         }
 
-        if (in_array($disk, ['r2', 's3'], true)) {
-            return Storage::disk($disk)->response($agency->logo_path);
+        // Fallback persistente desde DB cuando el filesystem del contenedor se reinicia (antes de Cloudflare R2)
+        if ($agency->logo_data) {
+            $binary = base64_decode($agency->logo_data, true);
+            if ($binary !== false) {
+                return response($binary, 200, [
+                    'Content-Type' => $agency->logo_mime ?: 'image/png',
+                    'Cache-Control' => 'public, max-age=86400',
+                ]);
+            }
         }
 
-        return response()->file(Storage::disk($disk)->path($agency->logo_path));
+        return response()->json(['message' => 'Logo no encontrado'], 404);
     }
 }

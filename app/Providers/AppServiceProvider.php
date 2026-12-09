@@ -10,6 +10,7 @@ use App\Services\LLM\MistralProvider;
 use App\Services\LLM\OllamaProvider;
 use App\Services\LLM\OpenAIProvider;
 use App\Services\LLM\xAIProvider;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -62,6 +63,8 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        //
+        if (str_starts_with((string) config('app.url'), 'https://')) {
+            URL::forceScheme('https');
+        }
     }
 }

@@ -35,12 +35,13 @@ class AgencySettingsController extends Controller
             'email' => 'nullable|email|max:255',
             'primary_color' => ['nullable', 'string', 'max:20', 'regex:/^#([A-Fa-f0-9]{3}|[A-Fa-f0-9]{6})$/'],
             'commission_rate' => 'sometimes|numeric|min:0|max:100',
-            'logo' => 'nullable|image|mimes:png,jpg,jpeg,webp,svg|max:2048',
+            'logo' => 'nullable|file|mimes:png,jpg,jpeg,webp,svg|max:5120',
             'logo_path' => 'nullable|string|max:500',
             'remove_logo' => 'nullable|boolean',
         ]);
 
         $disk = config('filesystems.agency_assets_disk', 'public');
+        $isRemoteDisk = in_array($disk, ['r2', 's3'], true);
         $prefix = "agencies/{$agency->id}/branding/";
 
         if ($request->boolean('remove_logo')) {
@@ -48,12 +49,24 @@ class AgencySettingsController extends Controller
                 Storage::disk($disk)->delete($agency->logo_path);
             }
             $validated['logo_path'] = null;
+            $validated['logo_data'] = null;
+            $validated['logo_mime'] = null;
         } elseif ($request->hasFile('logo')) {
             $oldLogo = $agency->logo_path;
             $file = $request->file('logo');
             $ext = strtolower($file->getClientOriginalExtension() ?: 'png');
             $newPath = $file->storeAs("agencies/{$agency->id}/branding", 'logo_'.time().'.'.$ext, $disk);
             $validated['logo_path'] = $newPath;
+
+            // En discos locales efímeros (ej. Railway antes de activar Cloudflare R2), persistir respaldo en DB
+            if (! $isRemoteDisk) {
+                $rawBytes = file_get_contents($file->getRealPath());
+                $validated['logo_data'] = $rawBytes !== false ? base64_encode($rawBytes) : null;
+                $validated['logo_mime'] = $file->getMimeType() ?: 'image/png';
+            } else {
+                $validated['logo_data'] = null;
+                $validated['logo_mime'] = null;
+            }
 
             if ($oldLogo && str_starts_with($oldLogo, $prefix)) {
                 Storage::disk($disk)->delete($oldLogo);

@@ -416,17 +416,21 @@ class MultiTenancyTest extends TestCase
 
         $logo = UploadedFile::fake()->image('brand.png', 100, 100);
 
-        $res = $this->post('/api/agency/settings', [
-            'name' => 'Inmo Actualizada',
-            'city' => 'Córdoba',
-            'commission_rate' => 12.5,
-            'logo' => $logo,
-        ], ['Accept' => 'application/json']);
+        $res = $this->withHeaders(['X-Forwarded-Proto' => 'https'])
+            ->post('/api/agency/settings', [
+                'name' => 'Inmo Actualizada',
+                'city' => 'Córdoba',
+                'commission_rate' => 12.5,
+                'logo' => $logo,
+            ], ['Accept' => 'application/json']);
 
         $res->assertOk()
             ->assertJsonPath('name', 'Inmo Actualizada')
             ->assertJsonPath('city', 'Córdoba')
-            ->assertJsonPath('commission_rate', 12.5);
+            ->assertJsonPath('commission_rate', 12.5)
+            ->assertJsonMissingPath('logo_data');
+
+        $this->assertStringStartsWith('https://', $res->json('logo_url'));
 
         // El reporte de liquidación usa la comisión actualizada (12.5% de 100000 = 12500)
         $this->getJson('/api/reports/liquidation/'.$fixture['owner']->id)
@@ -435,6 +439,10 @@ class MultiTenancyTest extends TestCase
             ->assertJsonPath('commission', 12500);
 
         // El logo cargado se sirve desde el endpoint público
+        $this->get('/api/public/agencies/'.$agency->id.'/logo')->assertOk();
+
+        // Simular reinicio de disco efímero (Railway): borrar archivo en storage y validar fallback desde DB
+        Storage::disk('public')->delete($agency->fresh()->logo_path);
         $this->get('/api/public/agencies/'.$agency->id.'/logo')->assertOk();
     }
 }

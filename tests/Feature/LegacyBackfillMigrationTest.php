@@ -17,8 +17,13 @@ class LegacyBackfillMigrationTest extends TestCase
 
     public function test_legacy_data_across_all_eight_tables_is_preserved_under_scinmobiliaria(): void
     {
-        // Retroceder las 2 últimas migraciones (constraints + backfill) fuera de transacción, igual que un deploy real
-        Artisan::call('migrate:rollback', ['--step' => 2]);
+        // Retroceder todas las migraciones posteriores a 000002 para simular DB previa al backfill
+        $pivotId = DB::table('migrations')
+            ->where('migration', '2026_12_09_000002_add_agency_id_and_role_to_users_and_domain_tables')
+            ->value('id');
+        $stepsToRollback = DB::table('migrations')->where('id', '>', $pivotId)->count();
+
+        Artisan::call('migrate:rollback', ['--step' => $stepsToRollback]);
         DB::table('agencies')->delete();
 
         $scUserId = DB::table('users')->insertGetId([
