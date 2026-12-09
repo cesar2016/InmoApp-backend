@@ -61,6 +61,9 @@ Route::middleware(['auth:sanctum', 'not.banned', 'agency.context'])->group(funct
         Route::put('/agencies/{agency}', [AdminAgencyController::class, 'update']);
         Route::post('/agencies/{agency}/suspend', [AdminAgencyController::class, 'suspend']);
         Route::post('/agencies/{agency}/activate', [AdminAgencyController::class, 'activate']);
+        Route::get('/agencies/{agency}/payments', [AdminAgencyController::class, 'payments']);
+        Route::post('/agencies/{agency}/payments', [AdminAgencyController::class, 'storePayment']);
+        Route::delete('/agencies/{agency}/payments/{payment}', [AdminAgencyController::class, 'destroyPayment']);
         Route::post('/agencies/{agency}/domains', [AdminAgencyController::class, 'addDomain']);
         Route::delete('/agencies/{agency}/domains/{domain}', [AdminAgencyController::class, 'removeDomain']);
         Route::get('/agencies/{agency}/users', [AdminAgencyController::class, 'users']);

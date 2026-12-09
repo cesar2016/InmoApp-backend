@@ -27,17 +27,19 @@ class Agency extends Model
         'email',
         'commission_rate',
         'suspended_at',
+        'subscription_expires_at',
     ];
 
     protected $hidden = ['logo_data', 'logo_mime'];
 
-    protected $appends = ['logo_url', 'is_suspended'];
+    protected $appends = ['logo_url', 'is_suspended', 'is_subscription_expired', 'is_blocked', 'days_remaining'];
 
     protected function casts(): array
     {
         return [
             'commission_rate' => 'float',
             'suspended_at' => 'datetime',
+            'subscription_expires_at' => 'datetime',
         ];
     }
 
@@ -46,9 +48,42 @@ class Agency extends Model
         return $this->suspended_at !== null;
     }
 
+    public function isSubscriptionExpired(): bool
+    {
+        return $this->subscription_expires_at !== null && $this->subscription_expires_at->isPast();
+    }
+
+    public function isBlocked(): bool
+    {
+        return $this->isSuspended() || $this->isSubscriptionExpired();
+    }
+
     public function getIsSuspendedAttribute(): bool
     {
         return $this->isSuspended();
+    }
+
+    public function getIsSubscriptionExpiredAttribute(): bool
+    {
+        return $this->isSubscriptionExpired();
+    }
+
+    public function getIsBlockedAttribute(): bool
+    {
+        return $this->isBlocked();
+    }
+
+    public function getDaysRemainingAttribute(): ?int
+    {
+        if ($this->subscription_expires_at === null) {
+            return null;
+        }
+
+        if ($this->subscription_expires_at->isPast()) {
+            return 0;
+        }
+
+        return (int) max(1, ceil(now()->diffInSeconds($this->subscription_expires_at) / 86400));
     }
 
     public function getLogoUrlAttribute(): ?string
@@ -147,5 +182,10 @@ class Agency extends Model
     public function liquidations(): HasMany
     {
         return $this->hasMany(Liquidation::class);
+    }
+
+    public function subscriptionPayments(): HasMany
+    {
+        return $this->hasMany(AgencyPayment::class);
     }
 }

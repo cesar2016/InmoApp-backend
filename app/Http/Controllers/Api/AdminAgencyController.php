@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Agency;
 use App\Models\AgencyDomain;
+use App\Models\AgencyPayment;
 use App\Models\User;
 use App\Services\AgencyContext;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -18,7 +20,8 @@ class AdminAgencyController extends Controller
     public function index()
     {
         $agencies = Agency::with('domains')
-            ->withCount(['users', 'owners', 'tenants', 'properties', 'contracts'])
+            ->withCount(['users', 'owners', 'tenants', 'properties', 'contracts', 'subscriptionPayments'])
+            ->withSum('subscriptionPayments', 'amount')
             ->latest()
             ->get();
 
@@ -141,6 +144,106 @@ class AdminAgencyController extends Controller
         $agency->save();
 
         return response()->json($agency->fresh()->load('domains'));
+    }
+
+    public function payments(Agency $agency)
+    {
+        return response()->json([
+            'agency' => $this->agencyWithSummary($agency),
+            'payments' => $agency->subscriptionPayments()
+                ->with('recorder:id,name,email')
+                ->orderByDesc('paid_at')
+                ->orderByDesc('id')
+                ->get(),
+        ]);
+    }
+
+    public function storePayment(Request $request, Agency $agency)
+    {
+        $validated = $request->validate([
+            'days' => 'required|integer|min:1|max:3650',
+            'amount' => 'required|numeric|min:0',
+            'paid_at' => 'nullable|date',
+            'notes' => 'nullable|string|max:255',
+        ]);
+
+        $payment = DB::transaction(function () use ($request, $agency, $validated) {
+            $days = (int) $validated['days'];
+            $now = now();
+            $rawPaidAt = $validated['paid_at'] ?? null;
+            $paidAt = $rawPaidAt ? Carbon::parse($rawPaidAt) : $now->copy();
+            $isDateOnly = is_string($rawPaidAt) && strlen(trim($rawPaidAt)) <= 10;
+
+            if ($rawPaidAt && $isDateOnly && $paidAt->isSameDay($now)) {
+                $paidAt = $now->copy();
+            }
+
+            $isBackdated = $rawPaidAt && $paidAt->lt($now->copy()->startOfDay());
+
+            if (! $isBackdated && $agency->subscription_expires_at && $agency->subscription_expires_at->isFuture()) {
+                $startsAt = $agency->subscription_expires_at->copy();
+                $expiresAt = $startsAt->copy()->addDays($days);
+            } else {
+                $startsAt = $paidAt->copy();
+                $expiresAt = ($isBackdated && $isDateOnly)
+                    ? $startsAt->copy()->addDays($days)->endOfDay()
+                    : $startsAt->copy()->addDays($days);
+            }
+
+            $payment = $agency->subscriptionPayments()->create([
+                'recorded_by' => $request->user()?->id,
+                'days' => $days,
+                'amount' => $validated['amount'],
+                'paid_at' => $paidAt,
+                'starts_at' => $startsAt,
+                'expires_at' => $expiresAt,
+                'notes' => isset($validated['notes']) && trim($validated['notes']) !== '' ? trim($validated['notes']) : null,
+            ]);
+
+            $latestExpiry = $agency->subscriptionPayments()->max('expires_at');
+            $agency->subscription_expires_at = $latestExpiry ? Carbon::parse($latestExpiry) : $expiresAt;
+
+            if (! $agency->subscription_expires_at->isPast()) {
+                $agency->suspended_at = null;
+            }
+
+            $agency->save();
+
+            return $payment->load('recorder:id,name,email');
+        });
+
+        return response()->json([
+            'payment' => $payment,
+            'agency' => $this->agencyWithSummary($agency),
+        ], 201);
+    }
+
+    public function destroyPayment(Agency $agency, AgencyPayment $payment)
+    {
+        if ($payment->agency_id !== $agency->id) {
+            return response()->json(['message' => 'Pago no encontrado para esta inmobiliaria.'], 404);
+        }
+
+        DB::transaction(function () use ($agency, $payment) {
+            $payment->delete();
+
+            $latestExpiry = $agency->subscriptionPayments()->max('expires_at');
+            $agency->subscription_expires_at = $latestExpiry ? Carbon::parse($latestExpiry) : null;
+            $agency->save();
+        });
+
+        return response()->json([
+            'message' => 'Pago eliminado correctamente',
+            'agency' => $this->agencyWithSummary($agency),
+        ]);
+    }
+
+    private function agencyWithSummary(Agency $agency): Agency
+    {
+        return $agency->fresh()
+            ->load('domains')
+            ->loadCount(['users', 'owners', 'tenants', 'properties', 'contracts', 'subscriptionPayments'])
+            ->loadSum('subscriptionPayments', 'amount');
     }
 
     public function addDomain(Request $request, Agency $agency)

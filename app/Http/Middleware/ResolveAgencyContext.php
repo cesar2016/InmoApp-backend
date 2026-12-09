@@ -51,9 +51,11 @@ class ResolveAgencyContext
             ], 403);
         }
 
-        if ($agency->isSuspended()) {
+        if ($agency->isBlocked()) {
             return response()->json([
-                'message' => 'Su periodo de prueba GRATUITO o suscripción ha caducado, póngase en contacto con el Server Administrator',
+                'message' => $agency->isSubscriptionExpired()
+                    ? 'La suscripción de la inmobiliaria ha vencido por falta de pago. Póngase en contacto con el administrador de la plataforma.'
+                    : 'Su periodo de prueba GRATUITO o suscripción ha caducado, póngase en contacto con el Server Administrator',
                 'code' => 'payment_expired',
             ], 403);
         }
