@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
+use App\Services\AgencyContext;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class PaymentController extends Controller
 {
@@ -13,10 +15,12 @@ class PaymentController extends Controller
         return response()->json(Payment::with('contract.tenant', 'contract.property')->get());
     }
 
-    public function store(Request $request)
+    public function store(Request $request, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
-            'contract_id' => 'required|exists:contracts,id',
+            'contract_id' => ['required', Rule::exists('contracts', 'id')->where('agency_id', $agencyId)],
             'amount' => 'required|numeric',
             'detail' => 'nullable|string',
             'subtotal' => 'nullable|numeric',

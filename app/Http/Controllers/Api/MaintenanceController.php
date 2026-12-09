@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Maintenance;
+use App\Services\AgencyContext;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class MaintenanceController extends Controller
 {
@@ -13,10 +15,12 @@ class MaintenanceController extends Controller
         return response()->json(Maintenance::with('property')->get());
     }
 
-    public function store(Request $request)
+    public function store(Request $request, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
-            'property_id' => 'required|exists:properties,id',
+            'property_id' => ['required', Rule::exists('properties', 'id')->where('agency_id', $agencyId)],
             'description' => 'required|string',
             'cost' => 'required|numeric',
             'date' => 'required|date',

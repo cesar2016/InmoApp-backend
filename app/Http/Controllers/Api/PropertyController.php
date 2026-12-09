@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Property;
+use App\Services\AgencyContext;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class PropertyController extends Controller
 {
@@ -29,8 +31,10 @@ class PropertyController extends Controller
         return response()->json($query->paginate(10));
     }
 
-    public function store(Request $request)
+    public function store(Request $request, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
             'type' => 'required|in:Departamento,Casa,Local,Cochera,Oficina,Otro',
             'listing_type' => 'required|in:Alquiler,Venta,Ambos',
@@ -41,7 +45,7 @@ class PropertyController extends Controller
             'floor' => 'nullable|string',
             'dept' => 'nullable|string',
             'location' => 'required|string',
-            'owner_id' => 'required|exists:owners,id',
+            'owner_id' => ['required', Rule::exists('owners', 'id')->where('agency_id', $agencyId)],
         ]);
 
         $property = Property::create($validated);
@@ -54,8 +58,10 @@ class PropertyController extends Controller
         return response()->json($property->load(['owner', 'contracts', 'maintenances']));
     }
 
-    public function update(Request $request, Property $property)
+    public function update(Request $request, Property $property, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
             'type' => 'sometimes|in:Departamento,Casa,Local,Cochera,Oficina,Otro',
             'listing_type' => 'sometimes|in:Alquiler,Venta,Ambos',
@@ -66,7 +72,7 @@ class PropertyController extends Controller
             'floor' => 'nullable|string',
             'dept' => 'nullable|string',
             'location' => 'sometimes|string',
-            'owner_id' => 'sometimes|exists:owners,id',
+            'owner_id' => ['sometimes', Rule::exists('owners', 'id')->where('agency_id', $agencyId)],
         ]);
 
         $property->update($validated);

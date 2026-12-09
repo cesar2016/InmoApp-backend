@@ -2,8 +2,10 @@
 
 namespace Database\Seeders;
 
+use App\Models\Agency;
 use App\Models\Owner;
 use App\Models\Property;
+use App\Services\AgencyContext;
 use Faker\Factory as Faker;
 use Illuminate\Database\Seeder;
 
@@ -11,6 +13,18 @@ class DataSeeder extends Seeder
 {
     public function run(): void
     {
+        $agency = Agency::firstOrCreate(
+            ['slug' => 'scinmobiliaria'],
+            [
+                'name' => 'SC Inmobiliaria',
+                'logo_path' => '/client_logo.png',
+                'city' => 'San Cristóbal',
+                'commission_rate' => 10.00,
+            ]
+        );
+
+        app(AgencyContext::class)->set($agency);
+
         $faker = Faker::create('es_AR');
         $types = ['Casa', 'Dpto', 'Local'];
 

@@ -13,7 +13,7 @@ class GuarantorSeeder extends Seeder
      */
     public function run(): void
     {
-        $tenants = Tenant::all();
+        $tenants = Tenant::withoutGlobalScope('agency')->get();
 
         if ($tenants->isEmpty()) {
             return;
@@ -23,14 +23,17 @@ class GuarantorSeeder extends Seeder
         $surnames = ['Gomez', 'Rodriguez', 'Perez', 'Garcia', 'Martinez', 'Lopez', 'Sanchez', 'Gonzalez', 'Fernandez', 'Diaz'];
 
         for ($i = 0; $i < 10; $i++) {
+            $tenant = $tenants->random();
+
             Guarantor::create([
+                'agency_id' => $tenant->agency_id,
                 'first_name' => $names[$i],
                 'last_name' => $surnames[$i],
                 'dni' => 'G'.rand(10000000, 99999999),
                 'address' => 'Calle Garante '.($i + 1),
                 'whatsapp' => '+54911'.rand(10000000, 99999999),
                 'email' => strtolower($names[$i]).'@gmail.com',
-                'tenant_id' => $tenants->random()->id,
+                'tenant_id' => $tenant->id,
             ]);
         }
     }

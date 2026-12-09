@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Owner;
+use App\Services\AgencyContext;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class OwnerController extends Controller
 {
@@ -27,15 +29,17 @@ class OwnerController extends Controller
         return response()->json($query->paginate(10));
     }
 
-    public function store(Request $request)
+    public function store(Request $request, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
             'first_name' => 'required|string',
             'last_name' => 'required|string',
-            'dni' => 'required|string|unique:owners',
+            'dni' => ['required', 'string', Rule::unique('owners', 'dni')->where('agency_id', $agencyId)],
             'address' => 'required|string',
             'whatsapp' => 'required|string',
-            'email' => 'required|email|unique:owners',
+            'email' => ['required', 'email', Rule::unique('owners', 'email')->where('agency_id', $agencyId)],
         ]);
 
         $owner = Owner::create($validated);
@@ -48,15 +52,17 @@ class OwnerController extends Controller
         return response()->json($owner->load('properties'));
     }
 
-    public function update(Request $request, Owner $owner)
+    public function update(Request $request, Owner $owner, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
             'first_name' => 'sometimes|string',
             'last_name' => 'sometimes|string',
-            'dni' => 'sometimes|string|unique:owners,dni,'.$owner->id,
+            'dni' => ['sometimes', 'string', Rule::unique('owners', 'dni')->where('agency_id', $agencyId)->ignore($owner->id)],
             'address' => 'sometimes|string',
             'whatsapp' => 'sometimes|string',
-            'email' => 'sometimes|email|unique:owners,email,'.$owner->id,
+            'email' => ['sometimes', 'email', Rule::unique('owners', 'email')->where('agency_id', $agencyId)->ignore($owner->id)],
         ]);
 
         $owner->update($validated);

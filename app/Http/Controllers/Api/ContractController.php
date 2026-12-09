@@ -7,9 +7,13 @@ use App\Models\Contract;
 use App\Models\Owner;
 use App\Models\Property;
 use App\Models\Tenant;
+use App\Services\AgencyContext;
 use App\Services\AiContractParserService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class ContractController extends Controller
 {
@@ -18,12 +22,15 @@ class ContractController extends Controller
         return response()->json(Contract::with(['property.owner', 'tenant.guarantors'])->get());
     }
 
-    public function store(Request $request)
+    public function store(Request $request, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
-            'property_id' => 'nullable|exists:properties,id',
-            'tenant_id' => 'nullable|exists:tenants,id',
+            'property_id' => ['nullable', Rule::exists('properties', 'id')->where('agency_id', $agencyId)],
+            'tenant_id' => ['nullable', Rule::exists('tenants', 'id')->where('agency_id', $agencyId)],
             'property_data' => 'nullable|array',
+            'property_data.owner_id' => ['nullable', Rule::exists('owners', 'id')->where('agency_id', $agencyId)],
             'tenant_data' => 'nullable|array',
             'owner_data' => 'nullable|array',
             'start_date' => 'required|date',
@@ -33,16 +40,15 @@ class ContractController extends Controller
             'temp_file' => 'nullable|string',
         ]);
 
-        return DB::transaction(function () use ($request, $validated) {
-            $propertyId = $validated['property_id'] ?? $request->input('property_id');
-            $tenantId = $validated['tenant_id'] ?? $request->input('tenant_id');
+        return DB::transaction(function () use ($request, $validated, $agencyId) {
+            $propertyId = $validated['property_id'] ?? null;
+            $tenantId = $validated['tenant_id'] ?? null;
 
             // 1. Handle Tenant Creation if needed
             if (! $tenantId && $request->has('tenant_data')) {
                 $tenantData = $request->tenant_data;
                 $dni = $tenantData['dni'] ?? ('S/D '.now()->timestamp);
 
-                // Safety check to avoid duplicate DNI if matching failed
                 $tenant = Tenant::updateOrCreate(
                     ['dni' => $dni],
                     [
@@ -60,7 +66,6 @@ class ContractController extends Controller
             if (! $propertyId && $request->has('property_data')) {
                 $ownerId = $request->input('property_data.owner_id');
 
-                // create owner if owner_data is provided
                 if (! $ownerId && $request->has('owner_data')) {
                     $ownerData = $request->owner_data;
                     $dni = $ownerData['dni'] ?? ('S/D '.now()->timestamp);
@@ -78,9 +83,8 @@ class ContractController extends Controller
                     $ownerId = $owner->id;
                 }
 
-                $propertyData = $request->property_data;
+                $propertyData = Arr::except($request->property_data, ['agency_id']);
                 $propertyData['owner_id'] = $ownerId;
-                // Default values for required fields based on DB schema
                 $propertyData['type'] = AiContractParserService::normalizePropertyType($propertyData['type'] ?? null);
                 $propertyData['real_estate_id'] = $propertyData['real_estate_id'] ?? 'S/D '.now()->timestamp;
                 $propertyData['domain'] = $propertyData['domain'] ?? 'S/D';
@@ -95,14 +99,21 @@ class ContractController extends Controller
                 ->where('is_active', true)
                 ->update(['is_active' => false]);
 
-            // 4. Handle File Movement
+            // 4. Handle File Movement (validando prefijo de agencia contra path traversal / cross-tenant)
             $filePath = null;
             if ($request->filled('temp_file')) {
                 $tempPath = $validated['temp_file'];
-                if (\Storage::disk('local')->exists($tempPath)) {
+                $expectedPrefix = "agencies/{$agencyId}/temp_contracts/";
+                $disk = config('filesystems.contracts_disk', 'local');
+
+                if (
+                    str_starts_with($tempPath, $expectedPrefix) &&
+                    ! str_contains($tempPath, '..') &&
+                    Storage::disk($disk)->exists($tempPath)
+                ) {
                     $fileName = basename($tempPath);
-                    $newPath = 'contracts/'.$fileName;
-                    \Storage::disk('local')->move($tempPath, $newPath);
+                    $newPath = "agencies/{$agencyId}/contracts/{$fileName}";
+                    Storage::disk($disk)->move($tempPath, $newPath);
                     $filePath = $newPath;
                 }
             }

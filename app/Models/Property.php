@@ -2,11 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToAgency;
 use Illuminate\Database\Eloquent\Model;
 
 class Property extends Model
 {
+    use BelongsToAgency;
+
     protected $fillable = [
+        'agency_id',
         'type',
         'listing_type',
         'real_estate_id',

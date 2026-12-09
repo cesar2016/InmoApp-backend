@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Mail\LiquidationMail;
 use App\Models\Liquidation;
 use App\Models\Owner;
+use App\Services\AgencyContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class LiquidationController extends Controller
 {
@@ -31,11 +33,13 @@ class LiquidationController extends Controller
     /**
      * Store a newly created resource in storage.
      */
-    public function store(Request $request)
+    public function store(Request $request, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
-            'owner_id' => 'required|exists:owners,id',
-            'contract_id' => 'required|exists:contracts,id',
+            'owner_id' => ['required', Rule::exists('owners', 'id')->where('agency_id', $agencyId)],
+            'contract_id' => ['required', Rule::exists('contracts', 'id')->where('agency_id', $agencyId)],
             'month' => 'required|string',
             'year' => 'required|integer',
             'alquiler' => 'required|numeric',
@@ -75,36 +79,41 @@ class LiquidationController extends Controller
         return response()->json(['message' => 'Liquidación eliminada']);
     }
 
-    public function sendEmail(Request $request)
+    public function sendEmail(Request $request, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $request->validate([
             'file' => 'required|file|mimes:pdf|max:10000',
-            'owner_id' => 'required|exists:owners,id',
+            'owner_id' => ['required', Rule::exists('owners', 'id')->where('agency_id', $agencyId)],
             'email' => 'required|email',
             'subject' => 'required|string',
         ]);
 
         $owner = Owner::findOrFail($request->owner_id);
+        $agency = $agencyContext->get();
         $file = $request->file('file');
 
         // Temporarily store the file in local disk
-        $tempPath = $file->storeAs('temp', $file->getClientOriginalName(), 'local');
-        $absolutePath = storage_path('app/'.$tempPath);
+        $tempPath = $file->storeAs("agencies/{$agencyId}/temp", time().'_'.$file->getClientOriginalName(), 'local');
+        $absolutePath = Storage::disk('local')->path($tempPath);
 
         try {
             // Priority: Use the email from the database to be 100% sure
             Mail::to($owner->email)->send(new LiquidationMail(
                 $owner->first_name.' '.$owner->last_name,
                 $request->subject,
-                $absolutePath
+                $absolutePath,
+                $agency?->name ?? 'InmoApp',
+                $agency?->email
             ));
 
             // Clean up
-            Storage::delete($tempPath);
+            Storage::disk('local')->delete($tempPath);
 
             return response()->json(['message' => 'Email enviado correctamente']);
         } catch (\Exception $e) {
-            Storage::delete($tempPath);
+            Storage::disk('local')->delete($tempPath);
 
             return response()->json(['message' => 'Error al enviar email: '.$e->getMessage()], 500);
         }

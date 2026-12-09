@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
@@ -13,20 +14,31 @@ class LiquidationMail extends Mailable
 {
     use Queueable, SerializesModels;
 
-    public $ownerName;
+    public string $ownerName;
 
-    public $subjectStr;
+    public string $subjectStr;
 
-    public $pdfPath;
+    public string $pdfPath;
+
+    public string $agencyName;
+
+    public ?string $agencyEmail;
 
     /**
      * Create a new message instance.
      */
-    public function __construct($ownerName, $subjectStr, $pdfPath)
-    {
+    public function __construct(
+        string $ownerName,
+        string $subjectStr,
+        string $pdfPath,
+        string $agencyName = 'InmoApp',
+        ?string $agencyEmail = null
+    ) {
         $this->ownerName = $ownerName;
         $this->subjectStr = $subjectStr;
         $this->pdfPath = $pdfPath;
+        $this->agencyName = $agencyName;
+        $this->agencyEmail = $agencyEmail;
     }
 
     /**
@@ -36,6 +48,7 @@ class LiquidationMail extends Mailable
     {
         return new Envelope(
             subject: $this->subjectStr,
+            replyTo: $this->agencyEmail ? [new Address($this->agencyEmail, $this->agencyName)] : [],
         );
     }
 

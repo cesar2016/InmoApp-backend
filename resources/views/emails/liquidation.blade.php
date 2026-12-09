@@ -11,13 +11,13 @@
 <body>
     <div class="container">
         <div class="header">
-            <h2>SC Inmobiliaria</h2>
+            <h2>{{ $agencyName ?? 'InmoApp' }}</h2>
         </div>
         <p>Hola <strong>{{ $ownerName }}</strong>,</p>
         <p>Espero que te encuentres bien. Adjunto a este correo enviamos el comprobante de la liquidación de alquiler correspondiente al periodo actual.</p>
         <p>Si tienes alguna duda o consulta, por favor no dudes en contactarnos.</p>
         <p>Saludos cordiales,</p>
-        <p><strong>El equipo de SC Inmobiliaria</strong></p>
+        <p><strong>El equipo de {{ $agencyName ?? 'InmoApp' }}</strong></p>
         <div class="footer">
             <p>Este es un mensaje automático, por favor no responder directamente a este correo.</p>
         </div>

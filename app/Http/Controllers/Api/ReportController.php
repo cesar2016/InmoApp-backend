@@ -7,6 +7,7 @@ use App\Models\Contract;
 use App\Models\Maintenance;
 use App\Models\Owner;
 use App\Models\Payment;
+use App\Services\AgencyContext;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 
@@ -57,7 +58,6 @@ class ReportController extends Controller
             ->get();
 
         // 2. Rent Increases (contracts with increase due)
-        // Simple logic: if today > last_increase_date + increase_frequency
         $increaseAlerts = Contract::where('is_active', true)
             ->get()
             ->filter(function ($contract) use ($today) {
@@ -68,7 +68,6 @@ class ReportController extends Controller
             });
 
         // 3. Missing Payments
-        // If current month/year has no payment for an active contract
         $missingPayments = Contract::where('is_active', true)
             ->whereDoesntHave('payments', function ($query) {
                 $query->where('period_month', Carbon::now()->month)
@@ -84,7 +83,7 @@ class ReportController extends Controller
         ]);
     }
 
-    public function liquidation($owner_id, Request $request)
+    public function liquidation($owner_id, Request $request, AgencyContext $agencyContext)
     {
         $month = $request->get('month', Carbon::now()->month);
         $year = $request->get('year', Carbon::now()->year);
@@ -108,8 +107,8 @@ class ReportController extends Controller
         $totalRent = $payments->sum('amount');
         $totalExpenses = $maintenances->sum('cost');
 
-        // Assume 10% commission
-        $commission = $totalRent * 0.10;
+        $commissionRate = $agencyContext->get()?->commission_rate ?? 10.0;
+        $commission = $totalRent * ($commissionRate / 100);
 
         return response()->json([
             'owner' => $owner,
@@ -119,6 +118,7 @@ class ReportController extends Controller
             'maintenances' => $maintenances,
             'total_rent' => $totalRent,
             'total_expenses' => $totalExpenses,
+            'commission_rate' => $commissionRate,
             'commission' => $commission,
             'net_amount' => $totalRent - $totalExpenses - $commission,
         ]);

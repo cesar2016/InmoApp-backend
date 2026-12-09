@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Http\Controllers\Api\ChatTestController;
+use App\Services\AgencyContext;
 use App\Services\AiContractParserService;
 use App\Services\LLM\GroqProvider;
 use App\Services\LLM\MistralProvider;
@@ -15,6 +16,8 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        $this->app->singleton(AgencyContext::class, fn () => new AgencyContext);
+
         $this->app->bind(AiContractParserService::class, function ($app) {
             $providers = $this->getAIProviders();
 

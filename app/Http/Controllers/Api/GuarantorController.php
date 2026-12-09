@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Guarantor;
+use App\Services\AgencyContext;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class GuarantorController extends Controller
 {
@@ -18,8 +20,10 @@ class GuarantorController extends Controller
         return response()->json($query->get());
     }
 
-    public function store(Request $request)
+    public function store(Request $request, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
             'first_name' => 'required|string',
             'last_name' => 'required|string',
@@ -27,7 +31,7 @@ class GuarantorController extends Controller
             'address' => 'required|string',
             'whatsapp' => 'required|string',
             'email' => 'required|email',
-            'tenant_id' => 'required|exists:tenants,id',
+            'tenant_id' => ['required', Rule::exists('tenants', 'id')->where('agency_id', $agencyId)],
         ]);
 
         $guarantor = Guarantor::create($validated);

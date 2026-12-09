@@ -7,8 +7,10 @@ use App\Models\Contract;
 use App\Models\Owner;
 use App\Models\Property;
 use App\Models\Tenant;
+use App\Services\AgencyContext;
 use App\Services\AiContractParserService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
@@ -22,18 +24,23 @@ class ContractUploadController extends Controller
         $this->parser = $parser;
     }
 
-    public function upload(Request $request)
+    public function upload(Request $request, AgencyContext $agencyContext)
     {
         $request->validate([
             'file' => 'required|file|mimes:pdf,doc,docx,odt,json|max:10240',
             'provider' => 'nullable|string',
         ]);
 
+        $agencyId = $agencyContext->id();
         $file = $request->file('file');
         $providerName = $request->input('provider');
         $extension = strtolower($file->getClientOriginalExtension());
 
-        Log::info('Contrato upload: formato detectado', ['extension' => $extension, 'provider' => $providerName]);
+        Log::info('Contrato upload: formato detectado', [
+            'agency_id' => $agencyId,
+            'extension' => $extension,
+            'provider' => $providerName,
+        ]);
 
         // Shortcut for JSON files
         if ($extension === 'json') {
@@ -58,11 +65,15 @@ class ContractUploadController extends Controller
             }
         }
 
-        $path = $file->storeAs('temp_contracts', time().'_'.$file->getClientOriginalName());
-        $fullPath = Storage::disk('local')->path($path);
+        $disk = config('filesystems.contracts_disk', 'local');
+        $safeFileName = time().'_'.preg_replace('/[^A-Za-z0-9._-]/', '_', $file->getClientOriginalName());
+        $path = $file->storeAs("agencies/{$agencyId}/temp_contracts", $safeFileName, $disk);
+
+        // Parseamos directamente el archivo temporal PHP para compatibilidad tanto con disco local como Cloudflare R2/S3
+        $parsePath = $file->getRealPath() ?: Storage::disk($disk)->path($path);
 
         try {
-            $data = $this->parser->parse($fullPath, $extension, $providerName);
+            $data = $this->parser->parse($parsePath, $extension, $providerName);
 
             return response()->json([
                 'success' => true,
@@ -70,7 +81,7 @@ class ContractUploadController extends Controller
                 'message' => 'Documento procesado con éxito por '.($providerName ?? 'el sistema'),
             ]);
         } catch (Throwable $e) {
-            Storage::delete($path);
+            Storage::disk($disk)->delete($path);
             Log::error('Error processing contract file: '.$e->getMessage());
 
             return response()->json([
@@ -93,19 +104,21 @@ class ContractUploadController extends Controller
         try {
             return \DB::transaction(function () use ($data) {
                 // 1. Handle Tenant
+                $tenantPayload = Arr::except($data['tenant'], ['agency_id']);
                 $tenant = Tenant::updateOrCreate(
-                    ['dni' => $data['tenant']['dni']],
-                    $data['tenant']
+                    ['dni' => $tenantPayload['dni']],
+                    $tenantPayload
                 );
 
                 // 2. Handle Owner
+                $ownerPayload = Arr::except($data['owner'], ['agency_id']);
                 $owner = Owner::updateOrCreate(
-                    ['dni' => $data['owner']['dni']],
-                    $data['owner']
+                    ['dni' => $ownerPayload['dni']],
+                    $ownerPayload
                 );
 
                 // 3. Handle Property
-                $propertyData = $data['property'];
+                $propertyData = Arr::except($data['property'], ['agency_id']);
                 $propertyData['owner_id'] = $owner->id;
                 $property = Property::updateOrCreate(
                     ['street' => $propertyData['street'], 'number' => $propertyData['number'], 'location' => $propertyData['location']],
@@ -113,7 +126,7 @@ class ContractUploadController extends Controller
                 );
 
                 // 4. Handle Contract
-                $contractData = $data['contract'];
+                $contractData = Arr::except($data['contract'], ['agency_id']);
                 $contractData['property_id'] = $property->id;
                 $contractData['tenant_id'] = $tenant->id;
                 $contractData['is_active'] = true;

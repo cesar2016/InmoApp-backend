@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Guarantor;
 use App\Models\Tenant;
+use App\Services\AgencyContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Validation\Rule;
 
 class TenantController extends Controller
 {
@@ -28,22 +30,24 @@ class TenantController extends Controller
         return response()->json($query->paginate(10));
     }
 
-    public function store(Request $request)
+    public function store(Request $request, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validator = \Validator::make($request->all(), [
             'first_name' => 'required',
             'last_name' => 'required',
-            'dni' => 'required',
+            'dni' => ['required', Rule::unique('tenants', 'dni')->where('agency_id', $agencyId)],
             'address' => 'required',
             'whatsapp' => 'required',
-            'email' => 'required|email|unique:tenants',
-            'property_id' => 'nullable|exists:properties,id',
+            'email' => ['required', 'email', Rule::unique('tenants', 'email')->where('agency_id', $agencyId)],
+            'property_id' => ['nullable', Rule::exists('properties', 'id')->where('agency_id', $agencyId)],
             'rent_amount' => 'nullable|numeric|required_with:property_id',
             'start_date' => 'nullable|date|required_with:property_id',
             'end_date' => 'nullable|date|required_with:property_id',
             'increase_frequency_months' => 'nullable|integer',
             'guarantor_ids' => 'nullable|array',
-            'guarantor_ids.*' => 'exists:guarantors,id',
+            'guarantor_ids.*' => [Rule::exists('guarantors', 'id')->where('agency_id', $agencyId)],
         ]);
 
         if ($validator->fails()) {
@@ -82,22 +86,24 @@ class TenantController extends Controller
         return response()->json($tenant->load(['contracts.property', 'activeContract.property']));
     }
 
-    public function update(Request $request, Tenant $tenant)
+    public function update(Request $request, Tenant $tenant, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validator = \Validator::make($request->all(), [
             'first_name' => 'sometimes',
             'last_name' => 'sometimes',
-            'dni' => 'sometimes',
+            'dni' => ['sometimes', Rule::unique('tenants', 'dni')->where('agency_id', $agencyId)->ignore($tenant->id)],
             'address' => 'sometimes',
             'whatsapp' => 'sometimes',
-            'email' => 'sometimes|email|unique:tenants,email,'.$tenant->id,
-            'property_id' => 'nullable|exists:properties,id',
+            'email' => ['sometimes', 'email', Rule::unique('tenants', 'email')->where('agency_id', $agencyId)->ignore($tenant->id)],
+            'property_id' => ['nullable', Rule::exists('properties', 'id')->where('agency_id', $agencyId)],
             'rent_amount' => 'nullable|numeric|required_with:property_id',
             'start_date' => 'nullable|date|required_with:property_id',
             'end_date' => 'nullable|date|required_with:property_id',
             'increase_frequency_months' => 'nullable|integer',
             'guarantor_ids' => 'nullable|array',
-            'guarantor_ids.*' => 'exists:guarantors,id',
+            'guarantor_ids.*' => [Rule::exists('guarantors', 'id')->where('agency_id', $agencyId)],
         ]);
 
         if ($validator->fails()) {
@@ -120,8 +126,6 @@ class TenantController extends Controller
             }
 
             if (! empty($validated['property_id'])) {
-                // If there's an active contract for a DIFFERENT property, we might want to close it?
-                // The prompt says "vincularla (o sea alquilar)", so we'll create a new contract.
                 $tenant->contracts()->where('is_active', true)->update(['is_active' => false]);
 
                 $tenant->contracts()->create([
