@@ -13,13 +13,15 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class ContractController extends Controller
 {
     public function index()
     {
-        return response()->json(Contract::with(['property.owner', 'tenant.guarantors'])->get());
+        return response()->json(Contract::with(['property.owner', 'tenant.guarantors'])->latest()->get());
     }
 
     public function store(Request $request, AgencyContext $agencyContext)
@@ -27,16 +29,17 @@ class ContractController extends Controller
         $agencyId = $agencyContext->id();
 
         $validated = $request->validate([
-            'property_id' => ['nullable', Rule::exists('properties', 'id')->where('agency_id', $agencyId)],
-            'tenant_id' => ['nullable', Rule::exists('tenants', 'id')->where('agency_id', $agencyId)],
+            'property_id' => ['nullable', 'required_without:property_data', Rule::exists('properties', 'id')->where('agency_id', $agencyId)],
+            'tenant_id' => ['nullable', 'required_without:tenant_data', Rule::exists('tenants', 'id')->where('agency_id', $agencyId)],
+            'owner_id' => ['nullable', Rule::exists('owners', 'id')->where('agency_id', $agencyId)],
             'property_data' => 'nullable|array',
             'property_data.owner_id' => ['nullable', Rule::exists('owners', 'id')->where('agency_id', $agencyId)],
             'tenant_data' => 'nullable|array',
             'owner_data' => 'nullable|array',
             'start_date' => 'required|date',
             'end_date' => 'required|date|after:start_date',
-            'rent_amount' => 'required|numeric',
-            'increase_frequency_months' => 'required|integer',
+            'rent_amount' => 'required|numeric|min:0',
+            'increase_frequency_months' => 'required|integer|min:1',
             'temp_file' => 'nullable|string',
         ]);
 
@@ -47,51 +50,56 @@ class ContractController extends Controller
             // 1. Handle Tenant Creation if needed
             if (! $tenantId && $request->has('tenant_data')) {
                 $tenantData = $request->tenant_data;
-                $dni = $tenantData['dni'] ?? ('S/D '.now()->timestamp);
+                $dni = trim((string) ($tenantData['dni'] ?? ''));
+                $dni = $dni !== '' ? $dni : ('S/D '.Str::upper(Str::random(8)));
+                $email = trim((string) ($tenantData['email'] ?? ''));
+                $email = $email !== '' ? $email : ('sd.'.Str::lower(Str::random(8)).'@inmo.com');
 
                 $tenant = Tenant::updateOrCreate(
                     ['dni' => $dni],
                     [
-                        'first_name' => $tenantData['first_name'] ?? 'S/D',
-                        'last_name' => $tenantData['last_name'] ?? 'S/D',
-                        'address' => $tenantData['address'] ?? 'S/D',
-                        'whatsapp' => $tenantData['whatsapp'] ?? 'S/D',
-                        'email' => $tenantData['email'] ?? ('sd'.now()->timestamp.'@inmo.com'),
+                        'first_name' => trim((string) ($tenantData['first_name'] ?? '')) ?: 'S/D',
+                        'last_name' => trim((string) ($tenantData['last_name'] ?? '')) ?: 'S/D',
+                        'address' => trim((string) ($tenantData['address'] ?? '')) ?: 'S/D',
+                        'whatsapp' => trim((string) ($tenantData['whatsapp'] ?? '')) ?: 'S/D',
+                        'email' => $email,
                     ]
                 );
                 $tenantId = $tenant->id;
             }
 
-            // 2. Handle Property & Owner Creation if needed
+            $explicitOwnerId = $validated['owner_id'] ?? $request->input('property_data.owner_id');
+
+            // 2. Handle Property & Owner Creation / Linking
             if (! $propertyId && $request->has('property_data')) {
-                $ownerId = $request->input('property_data.owner_id');
-
-                if (! $ownerId && $request->has('owner_data')) {
-                    $ownerData = $request->owner_data;
-                    $dni = $ownerData['dni'] ?? ('S/D '.now()->timestamp);
-
-                    $owner = Owner::updateOrCreate(
-                        ['dni' => $dni],
-                        [
-                            'first_name' => $ownerData['first_name'] ?? 'S/D',
-                            'last_name' => $ownerData['last_name'] ?? 'S/D',
-                            'address' => $ownerData['address'] ?? 'S/D',
-                            'whatsapp' => $ownerData['whatsapp'] ?? 'S/D',
-                            'email' => $ownerData['email'] ?? ('sd'.now()->timestamp.'@inmo.com'),
-                        ]
-                    );
-                    $ownerId = $owner->id;
-                }
+                $ownerId = $this->resolveOwnerId(
+                    $explicitOwnerId ? (int) $explicitOwnerId : null,
+                    $request->input('owner_data'),
+                    true
+                );
 
                 $propertyData = Arr::except($request->property_data, ['agency_id']);
                 $propertyData['owner_id'] = $ownerId;
                 $propertyData['type'] = AiContractParserService::normalizePropertyType($propertyData['type'] ?? null);
-                $propertyData['real_estate_id'] = $propertyData['real_estate_id'] ?? 'S/D '.now()->timestamp;
+                $propertyData['real_estate_id'] = $propertyData['real_estate_id'] ?? ('S/D '.Str::upper(Str::random(8)));
                 $propertyData['domain'] = $propertyData['domain'] ?? 'S/D';
                 $propertyData['location'] = $propertyData['location'] ?? 'S/D';
 
                 $property = Property::create($propertyData);
                 $propertyId = $property->id;
+            } elseif ($propertyId) {
+                $ownerId = $this->resolveOwnerId(
+                    $explicitOwnerId ? (int) $explicitOwnerId : null,
+                    $request->input('owner_data'),
+                    false
+                );
+
+                if ($ownerId !== null) {
+                    $property = Property::findOrFail($propertyId);
+                    if ((int) $property->owner_id !== $ownerId) {
+                        $property->update(['owner_id' => $ownerId]);
+                    }
+                }
             }
 
             // 3. Deactivate old active contracts for this property
@@ -158,24 +166,137 @@ class ContractController extends Controller
         return response()->json($contract->load(['property.owner', 'tenant.guarantors', 'payments']));
     }
 
-    public function update(Request $request, Contract $contract)
+    public function update(Request $request, Contract $contract, AgencyContext $agencyContext)
     {
+        $agencyId = $agencyContext->id();
+
         $validated = $request->validate([
-            'end_date' => 'sometimes|date|after:start_date',
-            'rent_amount' => 'sometimes|numeric',
-            'increase_frequency_months' => 'sometimes|integer',
+            'property_id' => ['sometimes', Rule::exists('properties', 'id')->where('agency_id', $agencyId)],
+            'tenant_id' => ['sometimes', Rule::exists('tenants', 'id')->where('agency_id', $agencyId)],
+            'owner_id' => ['nullable', Rule::exists('owners', 'id')->where('agency_id', $agencyId)],
+            'owner_data' => 'nullable|array',
+            'start_date' => 'sometimes|date',
+            'end_date' => 'sometimes|date',
+            'rent_amount' => 'sometimes|numeric|min:0',
+            'increase_frequency_months' => 'sometimes|integer|min:1',
+            'last_increase_date' => 'nullable|date',
             'is_active' => 'sometimes|boolean',
         ]);
 
-        $contract->update($validated);
+        $effectiveStart = $validated['start_date'] ?? $contract->start_date;
+        $effectiveEnd = $validated['end_date'] ?? $contract->end_date;
 
-        return response()->json($contract);
+        if ($effectiveStart && $effectiveEnd && strtotime((string) $effectiveEnd) <= strtotime((string) $effectiveStart)) {
+            throw ValidationException::withMessages([
+                'end_date' => ['La fecha de fin debe ser posterior a la fecha de inicio.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($request, $contract, $validated) {
+            $contractData = Arr::except($validated, ['owner_id', 'owner_data']);
+            $targetPropertyId = $contractData['property_id'] ?? $contract->property_id;
+            $targetIsActive = array_key_exists('is_active', $contractData)
+                ? (bool) $contractData['is_active']
+                : (bool) $contract->is_active;
+
+            if ($targetIsActive) {
+                Contract::where('property_id', $targetPropertyId)
+                    ->where('id', '!=', $contract->id)
+                    ->where('is_active', true)
+                    ->update(['is_active' => false]);
+            }
+
+            $explicitOwnerId = $validated['owner_id'] ?? null;
+            $resolvedOwnerId = $this->resolveOwnerId(
+                $explicitOwnerId ? (int) $explicitOwnerId : null,
+                $request->input('owner_data'),
+                false
+            );
+
+            if ($resolvedOwnerId !== null) {
+                $property = Property::findOrFail($targetPropertyId);
+                if ((int) $property->owner_id !== $resolvedOwnerId) {
+                    $property->update(['owner_id' => $resolvedOwnerId]);
+                }
+            }
+
+            $contract->update($contractData);
+
+            return response()->json($contract->fresh()->load(['property.owner', 'tenant.guarantors']));
+        });
     }
 
     public function destroy(Contract $contract)
     {
+        if ($contract->file_path) {
+            $disk = config('filesystems.contracts_disk', 'local');
+            if (Storage::disk($disk)->exists($contract->file_path)) {
+                Storage::disk($disk)->delete($contract->file_path);
+            }
+        }
+
         $contract->delete();
 
         return response()->json(['message' => 'Contract deleted']);
+    }
+
+    private function resolveOwnerId(?int $explicitOwnerId, ?array $ownerData, bool $requireIfMissing = false): ?int
+    {
+        if ($explicitOwnerId) {
+            return $explicitOwnerId;
+        }
+
+        if (! is_array($ownerData)) {
+            return null;
+        }
+
+        $firstName = trim((string) ($ownerData['first_name'] ?? ''));
+        $lastName = trim((string) ($ownerData['last_name'] ?? ''));
+        $dni = trim((string) ($ownerData['dni'] ?? ''));
+        $address = trim((string) ($ownerData['address'] ?? ''));
+        $whatsapp = trim((string) ($ownerData['whatsapp'] ?? ''));
+        $email = trim((string) ($ownerData['email'] ?? ''));
+
+        $hasInput = $firstName !== '' || $lastName !== '' || $dni !== '' || $email !== '';
+        if (! $hasInput && ! $requireIfMissing) {
+            return null;
+        }
+
+        $existingByDni = $dni !== '' ? Owner::where('dni', $dni)->first() : null;
+
+        if ($existingByDni) {
+            if ($email !== '' && Owner::where('email', $email)->where('id', '!=', $existingByDni->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'owner_data.email' => ['Ya existe otro propietario registrado con ese email.'],
+                ]);
+            }
+
+            $existingByDni->update([
+                'first_name' => $firstName !== '' ? $firstName : $existingByDni->first_name,
+                'last_name' => $lastName !== '' ? $lastName : $existingByDni->last_name,
+                'address' => $address !== '' ? $address : $existingByDni->address,
+                'whatsapp' => $whatsapp !== '' ? $whatsapp : $existingByDni->whatsapp,
+                'email' => $email !== '' ? $email : $existingByDni->email,
+            ]);
+
+            return $existingByDni->id;
+        }
+
+        if ($email !== '' && Owner::where('email', $email)->exists()) {
+            throw ValidationException::withMessages([
+                'owner_data.email' => ['Ya existe un propietario registrado con ese email.'],
+            ]);
+        }
+
+        $owner = Owner::create([
+            'first_name' => $firstName !== '' ? $firstName : 'S/D',
+            'last_name' => $lastName !== '' ? $lastName : 'S/D',
+            'dni' => $dni !== '' ? $dni : ('S/D '.Str::upper(Str::random(8))),
+            'address' => $address !== '' ? $address : 'S/D',
+            'whatsapp' => $whatsapp !== '' ? $whatsapp : 'S/D',
+            'email' => $email !== '' ? $email : ('sd.'.Str::lower(Str::random(8)).'@inmo.com'),
+        ]);
+
+        return $owner->id;
     }
 }

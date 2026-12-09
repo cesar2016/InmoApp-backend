@@ -26,6 +26,10 @@ class OwnerController extends Controller
             });
         }
 
+        if ($request->boolean('all')) {
+            return response()->json($query->get());
+        }
+
         return response()->json($query->paginate(10));
     }
 

@@ -22,6 +22,10 @@ class Contract extends Model
         'file_path',
     ];
 
+    protected $casts = [
+        'is_active' => 'boolean',
+    ];
+
     public function property()
     {
         return $this->belongsTo(Property::class);
