@@ -14,7 +14,7 @@ class EnsureUserNotBanned
 
         if ($user && $user->banned_at !== null) {
             return response()->json([
-                'message' => 'Su periodo de prueba GRATUITO ha caducado, póngase en contacto con el Server Administrator',
+                'message' => 'Tu usuario se encuentra bloqueado. Póngase en contacto con el administrador de la plataforma.',
                 'code' => 'payment_expired',
             ], 403);
         }

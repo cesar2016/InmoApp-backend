@@ -20,7 +20,15 @@ class AdminAgencyController extends Controller
     public function index()
     {
         $agencies = Agency::with('domains')
-            ->withCount(['users', 'owners', 'tenants', 'properties', 'contracts', 'subscriptionPayments'])
+            ->withCount([
+                'users',
+                'users as banned_users_count' => fn ($q) => $q->whereNotNull('banned_at'),
+                'owners',
+                'tenants',
+                'properties',
+                'contracts',
+                'subscriptionPayments',
+            ])
             ->withSum('subscriptionPayments', 'amount')
             ->latest()
             ->get();
@@ -205,6 +213,19 @@ class AdminAgencyController extends Controller
 
             if (! $agency->subscription_expires_at->isPast()) {
                 $agency->suspended_at = null;
+
+                // Si todos los administradores de la inmobiliaria estaban bloqueados (ej. bloqueo legacy por pago), reactivarlos
+                $hasActiveAdmin = $agency->users()
+                    ->where('role', User::ROLE_AGENCY_ADMIN)
+                    ->whereNull('banned_at')
+                    ->exists();
+
+                if (! $hasActiveAdmin) {
+                    $agency->users()
+                        ->where('role', User::ROLE_AGENCY_ADMIN)
+                        ->whereNotNull('banned_at')
+                        ->update(['banned_at' => null]);
+                }
             }
 
             $agency->save();
@@ -242,7 +263,15 @@ class AdminAgencyController extends Controller
     {
         return $agency->fresh()
             ->load('domains')
-            ->loadCount(['users', 'owners', 'tenants', 'properties', 'contracts', 'subscriptionPayments'])
+            ->loadCount([
+                'users',
+                'users as banned_users_count' => fn ($q) => $q->whereNotNull('banned_at'),
+                'owners',
+                'tenants',
+                'properties',
+                'contracts',
+                'subscriptionPayments',
+            ])
             ->loadSum('subscriptionPayments', 'amount');
     }
 

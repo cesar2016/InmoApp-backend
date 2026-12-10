@@ -177,4 +177,45 @@ class AgencySubscriptionPaymentsTest extends TestCase
             ->assertJsonPath('agency.subscription_expires_at', null)
             ->assertJsonPath('agency.days_remaining', null);
     }
+
+    public function test_recording_payment_unblocks_legacy_banned_agency_admin(): void
+    {
+        $superAdmin = User::factory()->superAdmin()->create();
+        $agency = Agency::factory()->create();
+
+        $bannedAdmin = User::factory()->forAgency($agency)->create([
+            'role' => User::ROLE_AGENCY_ADMIN,
+            'email' => 'legacy-banned@inmo.test',
+            'password' => Hash::make('secret123'),
+            'banned_at' => now()->subDays(15),
+        ]);
+        $bannedOperator = User::factory()->forAgency($agency)->create([
+            'role' => User::ROLE_AGENCY_USER,
+            'email' => 'ex-operador@inmo.test',
+            'password' => Hash::make('secret123'),
+            'banned_at' => now()->subDays(5),
+        ]);
+
+        // Antes del pago el admin bloqueado no puede ingresar
+        $this->postJson('/api/login', [
+            'email' => 'legacy-banned@inmo.test',
+            'password' => 'secret123',
+        ])->assertStatus(403)->assertJsonPath('code', 'payment_expired');
+
+        // Al registrar un pago vigente, se rehabilita el admin bloqueado (pero el operador individual sigue bloqueado)
+        Sanctum::actingAs($superAdmin);
+        $this->postJson("/api/admin/agencies/{$agency->id}/payments", [
+            'days' => 30,
+            'amount' => 85000,
+        ])->assertCreated()
+            ->assertJsonPath('agency.banned_users_count', 1);
+
+        $this->assertNull($bannedAdmin->fresh()->banned_at);
+        $this->assertNotNull($bannedOperator->fresh()->banned_at);
+
+        $this->postJson('/api/login', [
+            'email' => 'legacy-banned@inmo.test',
+            'password' => 'secret123',
+        ])->assertOk();
+    }
 }
