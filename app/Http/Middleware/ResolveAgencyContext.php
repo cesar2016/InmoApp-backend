@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\Agency;
 use App\Services\AgencyContext;
+use App\Services\UserAgentParser;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -41,7 +42,10 @@ class ResolveAgencyContext
             }
 
             if (! $request->is('api/logout')) {
-                $user->recordActivity();
+                $user->recordActivity(
+                    UserAgentParser::resolveClientIp($request),
+                    $request->userAgent()
+                );
             }
 
             return $next($request);
@@ -65,7 +69,10 @@ class ResolveAgencyContext
         }
 
         if (! $request->is('api/logout')) {
-            $user->recordActivity();
+            $user->recordActivity(
+                UserAgentParser::resolveClientIp($request),
+                $request->userAgent()
+            );
         }
 
         $this->context->set($agency);

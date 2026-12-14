@@ -8,6 +8,7 @@ use App\Models\AgencyDomain;
 use App\Models\AgencyPayment;
 use App\Models\User;
 use App\Services\AgencyContext;
+use App\Services\UserAgentParser;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -373,5 +374,81 @@ class AdminAgencyController extends Controller
         $user->save();
 
         return response()->json($user->fresh());
+    }
+
+    public function sessions(Request $request, Agency $agency)
+    {
+        $selectedUser = null;
+        $userId = $request->query('user_id');
+
+        if ($userId !== null && $userId !== '') {
+            $selectedUser = $agency->users()->whereKey((int) $userId)->first();
+            if (! $selectedUser) {
+                return response()->json(['message' => 'Usuario no encontrado para esta inmobiliaria.'], 404);
+            }
+        }
+
+        $logsQuery = $agency->loginLogs()
+            ->with('user:id,name,email,role')
+            ->orderByDesc('logged_in_at')
+            ->orderByDesc('id')
+            ->limit(30);
+
+        if ($selectedUser) {
+            $logsQuery->where('user_id', $selectedUser->id);
+        }
+
+        $logs = $logsQuery->get();
+
+        $targetUser = $selectedUser
+            ?? $agency->users()
+                ->whereNotNull('last_login_at')
+                ->orderByDesc('last_login_at')
+                ->orderByDesc('id')
+                ->first()
+            ?? $agency->users()
+                ->whereNotNull('last_active_at')
+                ->orderByDesc('last_active_at')
+                ->orderByDesc('id')
+                ->first();
+
+        $latestLog = $logs->first();
+        $latestSession = null;
+
+        if ($targetUser || $latestLog) {
+            $loginIp = $targetUser?->last_login_ip ?? $latestLog?->ip_address;
+            $loginUa = $targetUser?->last_login_user_agent ?? $latestLog?->user_agent;
+            $activeIp = $targetUser?->last_active_ip;
+            $activeUa = $targetUser?->last_active_user_agent;
+
+            $hasLoginMeta = $loginIp !== null || $loginUa !== null;
+            $hasActiveMeta = $activeIp !== null || $activeUa !== null;
+
+            $ipAddress = $hasLoginMeta ? $loginIp : $activeIp;
+            $userAgent = $hasLoginMeta ? $loginUa : $activeUa;
+            $source = $hasLoginMeta ? 'login' : ($hasActiveMeta ? 'activity' : 'none');
+
+            $latestSession = [
+                'user' => $targetUser
+                    ? $targetUser->only(['id', 'name', 'email', 'role'])
+                    : ($latestLog?->user?->only(['id', 'name', 'email', 'role'])),
+                'logged_in_at' => ($targetUser?->last_login_at ?? $latestLog?->logged_in_at)?->toISOString(),
+                'last_active_at' => $targetUser?->last_active_at?->toISOString(),
+                'ip_address' => $ipAddress,
+                'user_agent' => $userAgent,
+                'device' => $userAgent !== null ? UserAgentParser::parse($userAgent) : null,
+                'source' => $source,
+                'last_active_ip' => $activeIp,
+                'last_active_user_agent' => $activeUa,
+                'last_active_device' => $activeUa !== null ? UserAgentParser::parse($activeUa) : null,
+            ];
+        }
+
+        return response()->json([
+            'agency' => $this->agencyWithSummary($agency),
+            'filtered_user' => $selectedUser ? $selectedUser->only(['id', 'name', 'email', 'role']) : null,
+            'latest_session' => $latestSession,
+            'logs' => $logs,
+        ]);
     }
 }

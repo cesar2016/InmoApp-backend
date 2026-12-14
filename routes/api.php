@@ -69,5 +69,6 @@ Route::middleware(['auth:sanctum', 'not.banned', 'agency.context'])->group(funct
         Route::get('/agencies/{agency}/users', [AdminAgencyController::class, 'users']);
         Route::post('/agencies/{agency}/users', [AdminAgencyController::class, 'storeUser']);
         Route::post('/agencies/{agency}/users/{user}/toggle-ban', [AdminAgencyController::class, 'toggleUserBan']);
+        Route::get('/agencies/{agency}/sessions', [AdminAgencyController::class, 'sessions']);
     });
 });

@@ -3,11 +3,13 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Services\UserAgentParser;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
@@ -46,44 +48,87 @@ class User extends Authenticatable
         return $this->belongsTo(Agency::class);
     }
 
-    public function recordLogin(): void
+    public function loginLogs(): HasMany
     {
-        if (! $this->exists) {
-            return;
-        }
-
-        $now = now();
-
-        static::whereKey($this->getKey())->update([
-            'last_login_at' => $now,
-            'last_active_at' => $now,
-        ]);
-
-        $this->forceFill([
-            'last_login_at' => $now,
-            'last_active_at' => $now,
-        ]);
-        $this->syncOriginalAttributes(['last_login_at', 'last_active_at']);
+        return $this->hasMany(UserLoginLog::class);
     }
 
-    public function recordActivity(int $throttleSeconds = 60): void
+    public function recordLogin(?string $ipAddress = null, ?string $userAgent = null): void
     {
         if (! $this->exists) {
             return;
         }
 
         $now = now();
+        $ip = is_string($ipAddress) && trim($ipAddress) !== '' ? mb_substr(trim($ipAddress), 0, 45) : null;
+        $ua = UserAgentParser::normalizeUserAgent($userAgent);
 
-        if ($this->last_active_at !== null && $this->last_active_at->gt($now->copy()->subSeconds($throttleSeconds))) {
+        static::whereKey($this->getKey())->update([
+            'last_login_at' => $now,
+            'last_login_ip' => $ip,
+            'last_login_user_agent' => $ua,
+            'last_active_at' => $now,
+            'last_active_ip' => $ip,
+            'last_active_user_agent' => $ua,
+        ]);
+
+        UserLoginLog::create([
+            'agency_id' => $this->agency_id,
+            'user_id' => $this->getKey(),
+            'ip_address' => $ip,
+            'user_agent' => $ua,
+            'logged_in_at' => $now,
+        ]);
+
+        $attributes = [
+            'last_login_at' => $now,
+            'last_login_ip' => $ip,
+            'last_login_user_agent' => $ua,
+            'last_active_at' => $now,
+            'last_active_ip' => $ip,
+            'last_active_user_agent' => $ua,
+        ];
+
+        $this->forceFill($attributes);
+        $this->syncOriginalAttributes(array_keys($attributes));
+    }
+
+    public function recordActivity(?string $ipAddress = null, ?string $userAgent = null, int $throttleSeconds = 60): void
+    {
+        if (! $this->exists) {
             return;
         }
 
-        static::whereKey($this->getKey())->update([
-            'last_active_at' => $now,
-        ]);
+        $now = now();
+        $ip = is_string($ipAddress) && trim($ipAddress) !== '' ? mb_substr(trim($ipAddress), 0, 45) : null;
+        $ua = UserAgentParser::normalizeUserAgent($userAgent);
 
-        $this->forceFill(['last_active_at' => $now]);
-        $this->syncOriginalAttribute('last_active_at');
+        $needsMetadataBackfill = ($this->last_active_ip === null && $ip !== null)
+            || ($this->last_active_user_agent === null && $ua !== null);
+
+        if (
+            ! $needsMetadataBackfill
+            && $this->last_active_at !== null
+            && $this->last_active_at->gt($now->copy()->subSeconds($throttleSeconds))
+        ) {
+            return;
+        }
+
+        $payload = [
+            'last_active_at' => $now,
+        ];
+
+        if ($ip !== null) {
+            $payload['last_active_ip'] = $ip;
+        }
+        if ($ua !== null) {
+            $payload['last_active_user_agent'] = $ua;
+        }
+
+        static::whereKey($this->getKey())->update($payload);
+
+        $this->forceFill($payload);
+        $this->syncOriginalAttributes(array_keys($payload));
     }
 
     public function isBanned(): bool

@@ -199,4 +199,9 @@ class Agency extends Model
     {
         return $this->hasMany(AgencyPayment::class);
     }
+
+    public function loginLogs(): HasMany
+    {
+        return $this->hasMany(UserLoginLog::class);
+    }
 }

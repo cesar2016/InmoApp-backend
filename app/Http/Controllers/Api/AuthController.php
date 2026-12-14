@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AgencyDomain;
 use App\Models\User;
 use App\Services\AgencyContext;
+use App\Services\UserAgentParser;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 
@@ -68,7 +69,10 @@ class AuthController extends Controller
             }
         }
 
-        $user->recordLogin();
+        $user->recordLogin(
+            UserAgentParser::resolveClientIp($request),
+            $request->userAgent()
+        );
 
         $token = $user->createToken('auth_token')->plainTextToken;
 
