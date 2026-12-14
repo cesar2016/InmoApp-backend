@@ -68,6 +68,8 @@ class AuthController extends Controller
             }
         }
 
+        $user->recordLogin();
+
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([

@@ -19,7 +19,7 @@ class AdminAgencyController extends Controller
 {
     public function index()
     {
-        $agencies = Agency::with('domains')
+        $agencies = Agency::with(['domains', 'latestLoginUser'])
             ->withCount([
                 'users',
                 'users as banned_users_count' => fn ($q) => $q->whereNotNull('banned_at'),
@@ -30,6 +30,8 @@ class AdminAgencyController extends Controller
                 'subscriptionPayments',
             ])
             ->withSum('subscriptionPayments', 'amount')
+            ->withMax('users as last_login_at', 'last_login_at')
+            ->withMax('users as last_active_at', 'last_active_at')
             ->latest()
             ->get();
 
@@ -113,7 +115,10 @@ class AdminAgencyController extends Controller
     public function show(Agency $agency)
     {
         return response()->json(
-            $agency->load(['domains', 'users'])->loadCount(['users', 'owners', 'tenants', 'properties', 'contracts'])
+            $agency->load(['domains', 'users', 'latestLoginUser'])
+                ->loadCount(['users', 'owners', 'tenants', 'properties', 'contracts'])
+                ->loadMax('users as last_login_at', 'last_login_at')
+                ->loadMax('users as last_active_at', 'last_active_at')
         );
     }
 
@@ -262,7 +267,7 @@ class AdminAgencyController extends Controller
     private function agencyWithSummary(Agency $agency): Agency
     {
         return $agency->fresh()
-            ->load('domains')
+            ->load(['domains', 'latestLoginUser'])
             ->loadCount([
                 'users',
                 'users as banned_users_count' => fn ($q) => $q->whereNotNull('banned_at'),
@@ -272,7 +277,9 @@ class AdminAgencyController extends Controller
                 'contracts',
                 'subscriptionPayments',
             ])
-            ->loadSum('subscriptionPayments', 'amount');
+            ->loadSum('subscriptionPayments', 'amount')
+            ->loadMax('users as last_login_at', 'last_login_at')
+            ->loadMax('users as last_active_at', 'last_active_at');
     }
 
     public function addDomain(Request $request, Agency $agency)
@@ -327,7 +334,13 @@ class AdminAgencyController extends Controller
 
     public function users(Agency $agency)
     {
-        return response()->json($agency->users()->latest()->get());
+        return response()->json(
+            $agency->users()
+                ->orderByRaw('last_login_at IS NULL')
+                ->orderByDesc('last_login_at')
+                ->latest()
+                ->get()
+        );
     }
 
     public function storeUser(Request $request, Agency $agency)

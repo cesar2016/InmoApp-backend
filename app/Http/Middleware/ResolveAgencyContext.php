@@ -40,6 +40,10 @@ class ResolveAgencyContext
                 $this->context->set($agency);
             }
 
+            if (! $request->is('api/logout')) {
+                $user->recordActivity();
+            }
+
             return $next($request);
         }
 
@@ -58,6 +62,10 @@ class ResolveAgencyContext
                     : 'Su periodo de prueba GRATUITO o suscripción ha caducado, póngase en contacto con el Server Administrator',
                 'code' => 'payment_expired',
             ], 403);
+        }
+
+        if (! $request->is('api/logout')) {
+            $user->recordActivity();
         }
 
         $this->context->set($agency);

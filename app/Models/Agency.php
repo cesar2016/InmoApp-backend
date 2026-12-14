@@ -6,6 +6,7 @@ use Database\Factories\AgencyFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\Storage;
 
 class Agency extends Model
@@ -40,6 +41,8 @@ class Agency extends Model
             'commission_rate' => 'float',
             'suspended_at' => 'datetime',
             'subscription_expires_at' => 'datetime',
+            'last_login_at' => 'datetime',
+            'last_active_at' => 'datetime',
         ];
     }
 
@@ -142,6 +145,14 @@ class Agency extends Model
     public function users(): HasMany
     {
         return $this->hasMany(User::class);
+    }
+
+    public function latestLoginUser(): HasOne
+    {
+        return $this->hasOne(User::class)->ofMany(
+            ['last_login_at' => 'max', 'id' => 'max'],
+            fn ($query) => $query->whereNotNull('last_login_at')
+        );
     }
 
     public function owners(): HasMany
